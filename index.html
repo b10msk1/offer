@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Offertkalkylator Pro</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- React & ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel för att kompilera React i webbläsaren -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* Print CSS */
+    @media print {
+      body * { visibility: hidden; }
+      .print-section, .print-section * { visibility: visible; }
+      .print-section {
+        position: absolute; left: 0; top: 0; width: 100%;
+        background: white !important; color: black !important;
+      }
+      .print-hide { display: none !important; }
+      .print-text-black { color: #000 !important; }
+      .print-text-gray { color: #555 !important; }
+      .print-border { border-color: #ddd !important; }
+    }
+  </style>
+</head>
+<body class="bg-[#0a0f1a] text-slate-100 font-sans selection:bg-[#e58e26] selection:text-white min-h-screen">
+  
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    function App() {
+      // --- STATE ---
+      const [items, setItems] = useState(() => {
+        const saved = localStorage.getItem('offert_items');
+        return saved ? JSON.parse(saved) : [{ id: 1, description: 'Grundläggande systemanalys', cost: 5000, quantity: 1, markup: 25, isRotRut: false, isOptional: false, vatRate: 25 }];
+      });
+
+      const [newItem, setNewItem] = useState({
+        description: '', cost: '', quantity: 1, markup: 20, isRotRut: false, isOptional: false, vatRate: 25
+      });
+
+      const [customer, setCustomer] = useState(() => {
+        const saved = localStorage.getItem('offert_customer');
+        return saved ? JSON.parse(saved) : { name: '', contact: '', orgNumber: '' };
+      });
+
+      const [company, setCompany] = useState(() => {
+        const saved = localStorage.getItem('offert_company');
+        return saved ? JSON.parse(saved) : { 
+          name: 'Ditt Företag AB', 
+          logoUrl: '',
+          terms: 'Betalningsvillkor 30 dagar netto. Dröjsmålsränta 8%. Äganderätten tillfaller säljaren till dess full betalning erlagts.' 
+        };
+      });
+
+      const [taxType, setTaxType] = useState(() => {
+        return localStorage.getItem('offert_taxType') || 'NONE';
+      });
+
+      const [discount, setDiscount] = useState(() => {
+        const saved = localStorage.getItem('offert_discount');
+        return saved ? JSON.parse(saved) : { type: 'NONE', value: 0, description: 'Kampanjrabatt' };
+      });
+
+      const [savedQuotes, setSavedQuotes] = useState(() => {
+        const saved = localStorage.getItem('offert_saved_quotes');
+        return saved ? JSON.parse(saved) : [];
+      });
+
+      const [showModal, setShowModal] = useState(false);
+      const [showSavedModal, setShowSavedModal] = useState(false);
+      const [editingId, setEditingId] = useState(null);
+      const [draggedItem, setDraggedItem] = useState(null);
+
+      // AI States
+      const [aiQuery, setAiQuery] = useState('');
+      const [isAiLoading, setIsAiLoading] = useState(false);
+      const [aiResults, setAiResults] = useState(null);
+      const [aiError, setAiError] = useState('');
+      const [isVisionLoading, setIsVisionLoading] = useState(false);
+      const [visionError, setVisionError] = useState('');
+      const [salesPitch, setSalesPitch] = useState('');
+      const [isPitchLoading, setIsPitchLoading] = useState(false);
+      const [pitchCopied, setPitchCopied] = useState(false);
+      const fileInputRef = useRef(null);
+
+      // --- LOCAL STORAGE SYNC ---
+      useEffect(() => { localStorage.setItem('offert_items', JSON.stringify(items)); }, [items]);
+      useEffect(() => { localStorage.setItem('offert_customer', JSON.stringify(customer)); }, [customer]);
+      useEffect(() => { localStorage.setItem('offert_company', JSON.stringify(company)); }, [company]);
+      useEffect(() => { localStorage.setItem('offert_taxType', taxType); }, [taxType]);
+      useEffect(() => { localStorage.setItem('offert_discount', JSON.stringify(discount)); }, [discount]);
+      useEffect(() => { localStorage.setItem('offert_saved_quotes', JSON.stringify(savedQuotes)); }, [savedQuotes]);
+
+      // --- LOGIK & MATEMATIK ---
+      const templates = [
+        { desc: 'Konsulttimme', cost: 900, qty: 1, markup: 20, isRotRut: false, isOptional: false, vatRate: 25 },
+        { desc: 'Måleriarbete (h)', cost: 550, qty: 8, markup: 15, isRotRut: true, isOptional: false, vatRate: 25 },
+        { desc: 'Serviceavtal (År)', cost: 3500, qty: 1, markup: 30, isRotRut: false, isOptional: true, vatRate: 25 },
+        { desc: 'Bok/Litteratur', cost: 200, qty: 1, markup: 40, isRotRut: false, isOptional: false, vatRate: 6 },
+      ];
+
+      const handleQuickAdd = (tpl) => {
+        setNewItem({ ...tpl });
+      };
+
+      const calculateItemPrice = (cost, qty, markup) => cost * (1 + markup / 100) * qty;
+      const calculateItemProfit = (cost, qty, markup) => calculateItemPrice(cost, qty, markup) - (cost * qty);
+
+      const totals = items.reduce((acc, item) => {
+        if (item.isOptional) return acc;
+        const itemCost = item.cost * item.quantity;
+        const itemPrice = calculateItemPrice(item.cost, item.quantity, item.markup);
+        const itemProfit = calculateItemProfit(item.cost, item.quantity, item.markup);
+        const itemVatRate = item.vatRate !== undefined ? parseInt(item.vatRate) : 25;
+        
+        acc.vatBases[itemVatRate] = (acc.vatBases[itemVatRate] || 0) + itemPrice;
+        
+        return {
+          cost: acc.cost + itemCost,
+          price: acc.price + itemPrice,
+          profit: acc.profit + itemProfit,
+          eligibleForTaxDeduction: acc.eligibleForTaxDeduction + (item.isRotRut ? itemPrice : 0),
+          laborCost: acc.laborCost + (item.isRotRut ? itemCost : 0),
+          materialCost: acc.materialCost + (!item.isRotRut ? itemCost : 0),
+          vatBases: acc.vatBases
+        };
+      }, { cost: 0, price: 0, profit: 0, eligibleForTaxDeduction: 0, laborCost: 0, materialCost: 0, vatBases: {25: 0, 12: 0, 6: 0, 0: 0} });
+
+      let discountAmount = 0;
+      if (discount.type === 'PERCENT') discountAmount = totals.price * ((parseFloat(discount.value) || 0) / 100);
+      else if (discount.type === 'FIXED') discountAmount = parseFloat(discount.value) || 0;
+      
+      const priceAfterDiscount = Math.max(0, totals.price - discountAmount);
+      const discountRatio = totals.price > 0 ? (priceAfterDiscount / totals.price) : 1;
+      const adjustedEligibleForTax = totals.eligibleForTaxDeduction * discountRatio;
+
+      let totalVat = 0;
+      const vatSummary = {};
+      [25, 12, 6, 0].forEach(rate => {
+        if (totals.vatBases[rate] > 0) {
+          const discountedBase = totals.vatBases[rate] * discountRatio;
+          const vatAmount = discountedBase * (rate / 100);
+          vatSummary[rate] = { base: discountedBase, amount: vatAmount };
+          totalVat += vatAmount;
+        }
+      });
+
+      const realProfit = totals.profit - discountAmount;
+      const isLoss = realProfit < 0;
+      const totalValueForBar = totals.cost + Math.max(0, realProfit);
+      const laborPct = totalValueForBar > 0 ? (totals.laborCost / totalValueForBar) * 100 : 0;
+      const materialPct = totalValueForBar > 0 ? (totals.materialCost / totalValueForBar) * 100 : 0;
+      const profitPct = totalValueForBar > 0 ? (Math.max(0, realProfit) / totalValueForBar) * 100 : 0;
+
+      const taxDeductionRate = taxType === 'ROT' ? 0.30 : (taxType === 'RUT' ? 0.50 : 0);
+      const taxDeductionAmount = adjustedEligibleForTax * 1.25 * taxDeductionRate;
+      const totalToPay = (priceAfterDiscount + totalVat) - taxDeductionAmount;
+
+      // --- HANTERARE ---
+      const handleSaveQuote = () => {
+        if (items.length === 0) return;
+        setSavedQuotes([{ id: Date.now(), date: new Date().toISOString(), customer, items, discount, taxType, total: totalToPay }, ...savedQuotes]);
+      };
+
+      const handleLoadQuote = (quote) => {
+        setItems(quote.items); setCustomer(quote.customer); setDiscount(quote.discount || { type: 'NONE', value: 0 }); setTaxType(quote.taxType || 'NONE'); setShowSavedModal(false);
+      };
+
+      const handleDeleteQuote = (id) => setSavedQuotes(savedQuotes.filter(q => q.id !== id));
+      
+      const handleNewQuote = () => {
+        setItems([]); setCustomer({ name: '', contact: '', orgNumber: '' }); setDiscount({ type: 'NONE', value: 0 }); setTaxType('NONE');
+      };
+
+      const handleAddItem = (e) => {
+        e.preventDefault();
+        if (!newItem.description || newItem.cost === '') return;
+        setItems([...items, { id: Date.now(), ...newItem, cost: parseFloat(newItem.cost), quantity: parseInt(newItem.quantity), markup: parseFloat(newItem.markup), vatRate: parseInt(newItem.vatRate) }]);
+        setNewItem({ description: '', cost: '', quantity: 1, markup: 20, isRotRut: false, isOptional: false, vatRate: 25 });
+      };
+
+      const handleRemoveItem = (id) => setItems(items.filter(item => item.id !== id));
+
+      const handleUpdateItem = (id, field, value) => {
+        setItems(items.map(item => {
+          if (item.id === id) {
+            let parsedValue = value;
+            if (field === 'cost' || field === 'quantity' || field === 'markup') parsedValue = value === '' ? 0 : parseFloat(value) || value;
+            return { ...item, [field]: parsedValue };
+          }
+          return item;
+        }));
+      };
+
+      // Drag and Drop
+      const handleDragStart = (index) => setDraggedItem(index);
+      const handleDragEnter = (index) => {
+        if (draggedItem === null) return;
+        const newItems = [...items];
+        const draggedItemContent = newItems[draggedItem];
+        newItems.splice(draggedItem, 1);
+        newItems.splice(index, 0, draggedItemContent);
+        setDraggedItem(index);
+        setItems(newItems);
+      };
+      const handleDragEnd = () => setDraggedItem(null);
+
+      // --- AI FUNKTIONER ---
+      // Din API-nyckel för Google Gemini
+      const GEMINI_API_KEY = "AQ.Ab8RN6I1MiE-rLGj4xAPkdTl6rBlAXcIX2agcezAMmtMpInq4g"; 
+
+      const handleAiSearch = async (e) => {
+        e.preventDefault();
+        if(!aiQuery) return;
+        setIsAiLoading(true); setAiError(''); setAiResults(null);
+        try {
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `Vad kostar: "${aiQuery}"? Svara BARA med giltig JSON: {"lowest": number, "highest": number, "recommended": number, "description": "Kort proffsig beskrivning"}. SEK exkl moms.` }] }],
+              generationConfig: { responseMimeType: "application/json" }
+            })
+          });
+          if(!response.ok) throw new Error('Fel');
+          const data = await response.json();
+          setAiResults(JSON.parse(data.candidates[0].content.parts[0].text));
+        } catch (err) { setAiError('Fel vid kontakt med AI. Saknas API-nyckel?'); } finally { setIsAiLoading(false); }
+      };
+
+      const handleUseAiPrice = (price) => {
+        setNewItem({ ...newItem, description: aiResults.description || aiQuery, cost: price });
+        setAiResults(null); setAiQuery('');
+      };
+
+      const generateAiPitch = async () => {
+        setIsPitchLoading(true); setSalesPitch('');
+        try {
+          const itemNames = items.map(i => i.description).join(', ');
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `Skriv ett kort, säljande missivbrev för offert. Till: ${customer.name}. Från: ${company.name}. Gäller: ${itemNames}. Pris: ${totalToPay} kr.` }] }]
+            })
+          });
+          if(!response.ok) throw new Error('Fel');
+          const data = await response.json();
+          setSalesPitch(data.candidates[0].content.parts[0].text);
+        } catch (err) { setSalesPitch('Fel vid generering. Saknas API-nyckel?'); } finally { setIsPitchLoading(false); }
+      };
+
+      const copyToClipboard = () => {
+        navigator.clipboard.writeText(salesPitch);
+        setPitchCopied(true);
+        setTimeout(() => setPitchCopied(false), 2000);
+      };
+
+      const handleFileUpload = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        setIsVisionLoading(true); setVisionError('');
+        try {
+          const reader = new FileReader();
+          reader.readAsDataURL(file);
+          reader.onload = async () => {
+            const base64String = reader.result.split(',')[1];
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [ { text: "Extrahera kostnader från detta underlag som JSON med en array 'items': [{description, cost, quantity, markup, isRotRut}]." }, { inlineData: { mimeType: file.type, data: base64String } } ] }],
+                generationConfig: { responseMimeType: "application/json" }
+              })
+            });
+            if(!response.ok) throw new Error('Fel');
+            const data = await response.json();
+            const extractedItems = JSON.parse(data.candidates[0].content.parts[0].text).items || [];
+            setItems(prev => [...prev, ...extractedItems.map(item => ({ id: Date.now() + Math.random(), description: item.description, cost: item.cost||0, quantity: item.quantity||1, markup: item.markup||20, isRotRut: item.isRotRut||false, isOptional: false, vatRate: 25 }))]);
+            setIsVisionLoading(false);
+          };
+        } catch (err) { setVisionError('Kunde inte tolka dokumentet. Saknas API-nyckel?'); setIsVisionLoading(false); }
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      };
+
+      return (
+        <div className="p-4 md:p-8">
+          {/* Header */}
+          <header className="bg-[#0f172a]/80 backdrop-blur-xl rounded-[3rem] border border-[#1e293b] p-6 mb-8 flex items-center justify-between shadow-2xl transition-all hover:border-[#e58e26]/30">
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-[#161d2b] rounded-2xl border border-[#1e293b]">
+                <i className="fa-solid fa-briefcase text-[#e58e26] text-xl"></i>
+              </div>
+              <div>
+                <h1 className="text-2xl font-black uppercase italic tracking-tighter text-slate-100">Offertkalkylator</h1>
+                <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mt-1">Tactical quoting system v1.1</p>
+              </div>
+            </div>
+            <div className="hidden md:flex gap-3">
+              <button onClick={handleNewQuote} className="p-4 bg-[#161d2b] border border-[#1e293b] hover:border-red-500 rounded-2xl text-slate-400 hover:text-red-500 transition-all flex items-center justify-center">
+                <i className="fa-solid fa-rotate-left text-sm"></i>
+              </button>
+              <button onClick={() => setShowSavedModal(true)} className="flex items-center gap-2 bg-[#161d2b] border border-[#1e293b] rounded-2xl hover:border-[#e58e26] text-slate-400 hover:text-[#e58e26] text-[10px] font-black uppercase tracking-widest px-4 transition-all">
+                <i className="fa-solid fa-folder-open text-sm"></i> Arkiv ({savedQuotes.length})
+              </button>
+              <button onClick={handleSaveQuote} className="flex items-center gap-2 bg-[#e58e26]/10 border border-[#e58e26]/50 rounded-2xl hover:bg-[#e58e26] text-[#e58e26] hover:text-[#0a0f1a] text-[10px] font-black uppercase tracking-widest px-4 transition-all">
+                <i className="fa-solid fa-floppy-disk text-sm"></i> Spara
+              </button>
+              <button onClick={() => setShowModal(true)} className="flex items-center gap-2 bg-[#161d2b] border border-[#1e293b] rounded-2xl hover:border-[#e58e26] text-slate-400 hover:text-[#e58e26] text-[10px] font-black uppercase tracking-widest p-4 transition-all">
+                <i className="fa-solid fa-file-invoice text-sm"></i> Exportera
+              </button>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            
+            {/* Vänster kolumn */}
+            <div className="lg:col-span-4 space-y-6">
+
+              {/* Företag */}
+              <div className="bg-[#161d2b] rounded-[3rem] border border-[#1e293b] p-8 shadow-xl">
+                <div className="flex items-center gap-3 mb-6">
+                  <i className="fa-solid fa-building text-[#e58e26] text-lg"></i>
+                  <h2 className="text-lg font-black uppercase italic tracking-tighter text-slate-100">Företag & Skatt</h2>
+                </div>
+                <div className="space-y-4">
+                  <input type="text" placeholder="Ditt Företagsnamn" value={company.name} onChange={(e) => setCompany({...company, name: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                  <input type="text" placeholder="Logotyp URL (frivilligt)" value={company.logoUrl} onChange={(e) => setCompany({...company, logoUrl: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                  <textarea placeholder="Standardvillkor" value={company.terms || ''} onChange={(e) => setCompany({...company, terms: e.target.value})} rows="2" className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm resize-none"></textarea>
+                  <select value={taxType} onChange={(e) => setTaxType(e.target.value)} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm appearance-none">
+                    <option value="NONE">Inget ROT/RUT-avdrag</option><option value="ROT">ROT-avdrag (30%)</option><option value="RUT">RUT-avdrag (50%)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Kund */}
+              <div className="bg-[#161d2b] rounded-[3rem] border border-[#1e293b] p-8 shadow-xl">
+                <div className="flex items-center gap-3 mb-6">
+                  <i className="fa-solid fa-user text-[#e58e26] text-lg"></i>
+                  <h2 className="text-lg font-black uppercase italic tracking-tighter">Kunduppgifter</h2>
+                </div>
+                <div className="space-y-4">
+                  <input type="text" placeholder="Företagsnamn / Beställare" value={customer.name} onChange={(e) => setCustomer({...customer, name: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                  <input type="text" placeholder="Kontaktperson" value={customer.contact} onChange={(e) => setCustomer({...customer, contact: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                  <input type="text" placeholder="Org.nummer" value={customer.orgNumber} onChange={(e) => setCustomer({...customer, orgNumber: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                </div>
+              </div>
+
+              {/* Kampanj */}
+              <div className="bg-[#161d2b] rounded-[3rem] border border-[#1e293b] p-8 shadow-xl">
+                <div className="flex items-center gap-3 mb-6">
+                  <i className="fa-solid fa-tag text-[#e58e26] text-lg"></i>
+                  <h2 className="text-lg font-black uppercase italic tracking-tighter">Rabatt</h2>
+                </div>
+                <div className="space-y-4">
+                  <select value={discount.type} onChange={(e) => setDiscount({...discount, type: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm appearance-none">
+                    <option value="NONE">Ingen Rabatt</option><option value="PERCENT">Procentuell (%)</option><option value="FIXED">Fast (kr)</option>
+                  </select>
+                  {discount.type !== 'NONE' && (
+                    <div className="grid grid-cols-2 gap-4">
+                      <input type="number" placeholder="Värde" value={discount.value} onChange={(e) => setDiscount({...discount, value: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                      <input type="text" placeholder="Beskrivning" value={discount.description} onChange={(e) => setDiscount({...discount, description: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] text-sm"/>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* AI */}
+              <div className="bg-[#161d2b] rounded-[3rem] border border-[#1e293b] p-8 shadow-xl">
+                <div className="flex items-center gap-3 mb-6">
+                  <i className="fa-solid fa-robot text-[#e58e26] text-lg"></i>
+                  <h2 className="text-lg font-black uppercase italic tracking-tighter">AI Verktyg</h2>
+                </div>
+                <form onSubmit={handleAiSearch} className="flex gap-2 mb-4">
+                  <input type="text" value={aiQuery} onChange={(e) => setAiQuery(e.target.value)} placeholder="Vad kostar..." className="flex-1 bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 text-sm focus:border-[#e58e26]"/>
+                  <button type="submit" disabled={isAiLoading || !aiQuery} className="bg-[#0f172a] border border-[#1e293b] rounded-2xl text-[#e58e26] p-4 flex items-center justify-center min-w-[60px] disabled:opacity-50">
+                    {isAiLoading ? <i className="fa-solid fa-spinner fa-spin text-lg"></i> : <i className="fa-solid fa-magnifying-glass text-lg"></i>}
+                  </button>
+                </form>
+                {aiError && <p className="text-red-500 text-[10px] font-black uppercase">{aiError}</p>}
+                
+                {aiResults && (
+                  <div className="mt-4 space-y-4">
+                    <p className="text-[10px] font-black uppercase text-slate-400">{aiResults.description}</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button type="button" onClick={() => handleUseAiPrice(aiResults.lowest)} className="bg-[#0a0f1a] border border-[#1e293b] rounded-xl p-3 text-left">
+                        <span className="block text-[8px] uppercase text-slate-500">Lägsta</span>
+                        <span className="block text-sm font-bold text-slate-300">{aiResults.lowest}</span>
+                      </button>
+                      <button type="button" onClick={() => handleUseAiPrice(aiResults.recommended)} className="bg-[#e58e26]/10 border border-[#e58e26]/50 rounded-xl p-3 text-left">
+                        <span className="block text-[8px] uppercase text-[#e58e26]">Rekommend.</span>
+                        <span className="block text-sm font-black text-slate-100">{aiResults.recommended}</span>
+                      </button>
+                      <button type="button" onClick={() => handleUseAiPrice(aiResults.highest)} className="bg-[#0a0f1a] border border-[#1e293b] rounded-xl p-3 text-left">
+                        <span className="block text-[8px] uppercase text-slate-500">Högsta</span>
+                        <span className="block text-sm font-bold text-slate-300">{aiResults.highest}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-8 pt-6 border-t border-[#1e293b]">
+                  <div className="flex items-center gap-2 mb-4">
+                    <i className="fa-solid fa-expand text-[#e58e26] text-sm"></i>
+                    <h3 className="text-sm font-black uppercase italic tracking-tighter">Dokumentskanner</h3>
+                  </div>
+                  <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept="image/*,application/pdf" className="hidden" />
+                  <button onClick={() => fileInputRef.current?.click()} disabled={isVisionLoading} className="w-full bg-[#0a0f1a] border border-dashed border-[#1e293b] rounded-2xl p-6 flex flex-col items-center justify-center gap-3 disabled:opacity-50">
+                    {isVisionLoading ? <i className="fa-solid fa-spinner fa-spin text-[#e58e26] text-2xl"></i> : <i className="fa-solid fa-upload text-slate-500 text-2xl"></i>}
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Ladda upp Offert / Bild</span>
+                  </button>
+                  {visionError && <p className="text-red-500 text-[10px] font-black uppercase mt-3">{visionError}</p>}
+                </div>
+              </div>
+
+              {/* Lägg till */}
+              <div className="bg-[#161d2b] rounded-[3rem] border border-[#1e293b] p-8 shadow-xl">
+                <div className="flex items-center gap-3 mb-6">
+                  <i className="fa-solid fa-calculator text-[#e58e26] text-lg"></i>
+                  <h2 className="text-lg font-black uppercase italic tracking-tighter">Lägg till post</h2>
+                </div>
+                
+                <div className="mb-6">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-3 flex items-center gap-1">
+                    <i className="fa-solid fa-bolt text-[#e58e26] text-xs"></i> Snabbval
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {templates.map((tpl, idx) => (
+                      <button key={idx} onClick={() => handleQuickAdd(tpl)} className="bg-[#0a0f1a] border border-[#1e293b] text-slate-400 text-[8px] font-black uppercase px-3 py-2 rounded-xl" type="button">
+                        {tpl.desc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <form onSubmit={handleAddItem} className="space-y-5">
+                  <input type="text" value={newItem.description} onChange={(e) => setNewItem({...newItem, description: e.target.value})} placeholder="Beskrivning..." className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
+                  
+                  <div className="grid grid-cols-2 gap-4">
+                    <input type="number" placeholder="Pris" value={newItem.cost} onChange={(e) => setNewItem({...newItem, cost: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
+                    <input type="number" min="1" placeholder="Antal" value={newItem.quantity} onChange={(e) => setNewItem({...newItem, quantity: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <input type="number" placeholder="Marginal %" value={newItem.markup} onChange={(e) => setNewItem({...newItem, markup: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
+                    <select value={newItem.vatRate} onChange={(e) => setNewItem({...newItem, vatRate: parseInt(e.target.value)})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] appearance-none">
+                      <option value="25">25% Moms</option><option value="12">12% Moms</option><option value="6">6% Moms</option><option value="0">Momsfritt</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {taxType !== 'NONE' && (
+                      <label className="flex items-center gap-3 p-4 bg-[#0a0f1a] border border-[#1e293b] rounded-2xl cursor-pointer">
+                        <input type="checkbox" checked={newItem.isRotRut} onChange={(e) => setNewItem({...newItem, isRotRut: e.target.checked})} className="w-5 h-5 accent-[#e58e26]"/>
+                        <span className="block text-[10px] font-black uppercase text-slate-300">Arbete (ROT/RUT)</span>
+                      </label>
+                    )}
+                    <label className={`flex items-center gap-3 p-4 bg-[#0a0f1a] border ${newItem.isOptional ? 'border-[#e58e26]' : 'border-[#1e293b]'} rounded-2xl cursor-pointer`}>
+                      <input type="checkbox" checked={newItem.isOptional} onChange={(e) => setNewItem({...newItem, isOptional: e.target.checked})} className="w-5 h-5 accent-[#e58e26]"/>
+                      <span className={`block text-[10px] font-black uppercase ${newItem.isOptional ? 'text-[#e58e26]' : 'text-slate-300'}`}>Tillval</span>
+                    </label>
+                  </div>
+
+                  <button type="submit" className="w-full bg-[#0f172a] border border-[#1e293b] text-[#e58e26] text-[10px] font-black uppercase tracking-widest p-4 rounded-2xl flex items-center justify-center gap-2">
+                    <i className="fa-solid fa-plus text-sm"></i> Lägg till
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            {/* Höger kolumn */}
+            <div className="lg:col-span-8 flex flex-col gap-6">
+              
+              {/* Graf */}
+              <div className="bg-[#161d2b] border border-[#1e293b] rounded-[2rem] p-6 shadow-xl">
+                <div className="flex justify-between mb-4">
+                  <h3 className="text-[10px] font-black uppercase text-slate-500 flex items-center gap-2">
+                    <i className="fa-solid fa-chart-pie text-[#e58e26] text-sm"></i> Fördelning
+                  </h3>
+                  {isLoss && <span className="text-[10px] font-black uppercase text-red-500 animate-pulse">Förlustaffär</span>}
+                </div>
+                <div className="h-4 rounded-full bg-[#0a0f1a] overflow-hidden flex border border-[#1e293b]">
+                  <div style={{width: `${materialPct}%`}} className="bg-slate-600"></div>
+                  <div style={{width: `${laborPct}%`}} className="bg-indigo-500"></div>
+                  {realProfit > 0 && <div style={{width: `${profitPct}%`}} className="bg-[#e58e26]"></div>}
+                </div>
+                <div className="flex gap-4 mt-4 text-[10px] font-black uppercase">
+                  <div className="flex items-center gap-1.5 text-slate-400"><div className="w-2 h-2 rounded-full bg-slate-600"></div> Material</div>
+                  <div className="flex items-center gap-1.5 text-slate-400"><div className="w-2 h-2 rounded-full bg-indigo-500"></div> Arbete</div>
+                  <div className="flex items-center gap-1.5 text-[#e58e26]"><div className={`w-2 h-2 rounded-full ${isLoss ? 'bg-red-500' : 'bg-[#e58e26]'}`}></div> {isLoss ? 'Förlust' : 'Vinst'}</div>
+                </div>
+              </div>
+
+              {/* KPI */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-[#161d2b] border border-[#1e293b] rounded-[2rem] p-6">
+                  <p className="text-[10px] font-black uppercase text-slate-500 mb-2"><i className="fa-solid fa-dollar-sign text-slate-400 text-sm"></i> Totalkostnad</p>
+                  <p className="text-2xl font-black italic">{totals.cost.toLocaleString('sv-SE')} kr</p>
+                </div>
+                <div className="bg-[#161d2b] border border-[#1e293b] rounded-[2rem] p-6">
+                  <p className="text-[10px] font-black uppercase text-slate-500 mb-2"><i className="fa-solid fa-arrow-trend-up text-[#e58e26] text-sm"></i> Vinst</p>
+                  <p className="text-2xl font-black italic text-[#e58e26]">{totals.profit.toLocaleString('sv-SE')} kr</p>
+                </div>
+                <div className="bg-[#e58e26]/10 border border-[#e58e26]/50 rounded-[2rem] p-6 shadow-[0_0_30px_rgba(229,142,38,0.1)]">
+                  <p className="text-[10px] font-black uppercase text-[#e58e26] mb-2">Att betala</p>
+                  <p className="text-3xl font-black italic">{totalToPay.toLocaleString('sv-SE')} kr</p>
+                </div>
+              </div>
+
+              {/* Rader */}
+              <div className="bg-[#161d2b] rounded-[3rem] border border-[#1e293b] p-8 flex-1">
+                <h3 className="text-lg font-black uppercase italic text-slate-100 mb-6 flex items-center gap-3">
+                  <i className="fa-solid fa-file-invoice text-[#e58e26] text-lg"></i> Specifikation
+                </h3>
+                
+                <div className="space-y-4">
+                  {items.map((item, index) => (
+                    <div key={item.id} draggable onDragStart={() => handleDragStart(index)} onDragEnter={() => handleDragEnter(index)} onDragEnd={handleDragEnd} onDragOver={(e) => e.preventDefault()} className={`group bg-[#0a0f1a] border ${draggedItem === index ? 'border-[#e58e26] opacity-50' : 'border-[#1e293b]'} rounded-[2rem] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 cursor-grab active:cursor-grabbing`}>
+                      <div className="flex items-center gap-3 flex-1 w-full">
+                        <i className="fa-solid fa-grip-vertical text-slate-600 hidden md:block"></i>
+                        
+                        {editingId === item.id ? (
+                          <div className="flex-1 grid grid-cols-1 md:grid-cols-5 gap-3 items-end w-full">
+                            <div className="md:col-span-2">
+                              <label className="text-[8px] font-black uppercase text-slate-500">Beskrivning</label>
+                              <input type="text" value={item.description} onChange={(e) => handleUpdateItem(item.id, 'description', e.target.value)} className="w-full bg-[#161d2b] border border-[#1e293b] rounded-xl p-2 text-sm focus:border-[#e58e26] text-white" />
+                            </div>
+                            <div className="flex-1">
+                              <label className="text-[8px] font-black uppercase text-slate-500">Marginal(%)</label>
+                              <input type="number" value={item.markup} onChange={(e) => handleUpdateItem(item.id, 'markup', e.target.value)} className="w-full bg-[#161d2b] border border-[#1e293b] rounded-xl p-2 text-sm focus:border-[#e58e26] text-white" />
+                            </div>
+                            <div className="flex-1">
+                              <label className="text-[8px] font-black uppercase text-slate-500">Moms</label>
+                              <select value={item.vatRate || 25} onChange={(e) => handleUpdateItem(item.id, 'vatRate', e.target.value)} className="w-full bg-[#161d2b] border border-[#1e293b] rounded-xl p-2 text-sm focus:border-[#e58e26] text-white appearance-none">
+                                <option value="25">25%</option><option value="12">12%</option><option value="6">6%</option><option value="0">0%</option>
+                              </select>
+                            </div>
+                            <div className="flex-1 flex flex-col gap-2 pb-2">
+                              {taxType !== 'NONE' && (
+                                <label className="flex items-center gap-2 text-[8px] font-black uppercase text-slate-500 cursor-pointer">
+                                  <input type="checkbox" checked={item.isRotRut} onChange={(e) => handleUpdateItem(item.id, 'isRotRut', e.target.checked)} className="accent-[#e58e26]" /> {taxType}
+                                </label>
+                              )}
+                              <label className="flex items-center gap-2 text-[8px] font-black uppercase text-slate-500 cursor-pointer">
+                                <input type="checkbox" checked={item.isOptional} onChange={(e) => handleUpdateItem(item.id, 'isOptional', e.target.checked)} className="accent-[#e58e26]" /> TILLVAL
+                              </label>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex-1">
+                            <h4 className={`font-bold flex items-center gap-2 ${item.isOptional ? 'text-slate-400' : 'text-slate-100'}`}>
+                              {item.description}
+                              {item.isOptional && <span className="bg-slate-800 text-slate-400 text-[8px] font-black uppercase px-2 py-0.5 rounded-full border border-slate-700 flex items-center gap-1"><i className="fa-solid fa-list-check text-xs"></i> Tillval</span>}
+                              {item.isRotRut && taxType !== 'NONE' && !item.isOptional && <span className="bg-[#e58e26]/10 text-[#e58e26] text-[8px] font-black uppercase px-2 py-0.5 rounded-full border border-[#e58e26]/20">{taxType}</span>}
+                            </h4>
+                            <div className="flex items-center gap-4 mt-2">
+                               <span className={`text-[10px] font-black uppercase ${item.isOptional ? 'text-slate-600' : 'text-slate-500'}`}>{item.quantity} st x {item.cost} kr</span>
+                               <span className={`text-[10px] font-black uppercase ${item.isOptional ? 'text-[#e58e26]/50' : 'text-[#e58e26]'}`}>+{item.markup}% Marginal</span>
+                               <span className={`text-[8px] font-black uppercase ${item.isOptional ? 'text-slate-700' : 'text-slate-600'}`}>Moms: {item.vatRate !== undefined ? item.vatRate : 25}%</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      
+                      <div className="flex items-center gap-4">
+                        {editingId !== item.id && (
+                          <div className="text-right mr-2">
+                            <p className={`text-[10px] font-black uppercase ${item.isOptional ? 'text-slate-600' : 'text-slate-500'}`}>Totalpris</p>
+                            <p className={`text-lg font-black italic tracking-tighter ${item.isOptional ? 'text-slate-500 line-through decoration-[#1e293b]' : 'text-slate-100'}`}>
+                              {calculateItemPrice(item.cost, item.quantity, item.markup).toLocaleString('sv-SE')} kr
+                            </p>
+                          </div>
+                        )}
+                        
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          {editingId === item.id ? (
+                            <button onClick={() => setEditingId(null)} className="p-2 bg-[#e58e26]/10 rounded-xl text-[#e58e26]">
+                              <i className="fa-solid fa-check text-sm"></i>
+                            </button>
+                          ) : (
+                            <>
+                              <button onClick={() => setEditingId(item.id)} className="p-2 bg-[#0f172a] rounded-xl text-slate-500 hover:text-slate-100">
+                                <i className="fa-solid fa-pen-to-square text-sm"></i>
+                              </button>
+                              <button onClick={() => handleRemoveItem(item.id)} className="p-2 bg-[#0f172a] rounded-xl text-slate-500 hover:text-red-500">
+                                <i className="fa-solid fa-trash text-sm"></i>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          {/* Export Modal med Print CSS */}
+          {showModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 bg-[#0a0f1a]/90 backdrop-blur-sm print:bg-white print:p-0 print:block">
+              <div className="bg-[#0f172a] border border-[#1e293b] rounded-[4rem] w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col print-section print:rounded-none print:border-none print:shadow-none print:max-h-none print:overflow-visible">
+                
+                <div className="sticky top-0 bg-[#0f172a]/95 backdrop-blur-md border-b border-[#1e293b] p-6 sm:p-8 flex items-center justify-between z-10 rounded-t-[4rem] print-hide">
+                  <div className="flex items-center gap-3">
+                    <i className="fa-solid fa-print text-[#e58e26] text-xl"></i>
+                    <h2 className="text-2xl font-black uppercase italic text-slate-100">Offertgranskning</h2>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button onClick={() => window.print()} className="px-6 py-3 bg-[#e58e26] text-[#0a0f1a] font-black uppercase text-[10px] rounded-2xl shadow-[0_0_20px_rgba(229,142,38,0.3)]">
+                       Skriv ut / PDF
+                    </button>
+                    <button onClick={() => setShowModal(false)} className="p-3 bg-[#161d2b] rounded-2xl text-slate-500">
+                      <i className="fa-solid fa-xmark text-xl"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-8 sm:p-12 print:p-0">
+                  <div className="bg-[#161d2b] border border-[#1e293b] rounded-[3rem] p-8 sm:p-12 print:bg-white print:border-none print:rounded-none print:p-8">
+                    
+                    <div className="flex justify-between items-start border-b border-[#1e293b] pb-8 mb-8 print-border">
+                      <div>
+                        {company.logoUrl && <img src={company.logoUrl} alt="Logo" className="h-12 object-contain mb-4 rounded" />}
+                        <p className="text-[10px] font-black uppercase text-slate-500 print-text-gray mb-2">Från</p>
+                        <p className="text-lg font-black uppercase print-text-black">{company.name}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] font-black uppercase text-slate-500 print-text-gray mb-2">Till</p>
+                        <p className="text-lg font-black uppercase text-[#e58e26] print-text-black">{customer.name || 'Kund AB'}</p>
+                        {customer.contact && <p className="text-sm text-slate-400 print-text-gray mt-1">{customer.contact}</p>}
+                        {customer.orgNumber && <p className="text-sm text-slate-400 print-text-gray mt-1">Org: {customer.orgNumber}</p>}
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 mb-8">
+                      <div className="grid grid-cols-12 gap-4 pb-2 border-b border-[#1e293b] print-border">
+                        <div className="col-span-6 text-[10px] font-black uppercase text-slate-500 print-text-gray">Beskrivning</div>
+                        <div className="col-span-2 text-right text-[10px] font-black uppercase text-slate-500 print-text-gray">Antal</div>
+                        <div className="col-span-4 text-right text-[10px] font-black uppercase text-slate-500 print-text-gray">Totalt (ex moms)</div>
+                      </div>
+                      {items.filter(i => !i.isOptional).map(item => (
+                        <div key={item.id} className="grid grid-cols-12 gap-4 items-center">
+                          <div className="col-span-6 font-bold print-text-black">{item.description} {item.isRotRut && taxType !== 'NONE' && <span className="ml-2 text-[8px] uppercase text-slate-500 print-text-gray">({taxType})</span>}</div>
+                          <div className="col-span-2 text-right text-slate-400 print-text-gray">{item.quantity}</div>
+                          <div className="col-span-4 text-right font-bold print-text-black">{calculateItemPrice(item.cost, item.quantity, item.markup).toLocaleString('sv-SE')} kr</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex justify-end pt-8 border-t border-[#1e293b] print-border">
+                      <div className="w-full sm:w-1/2 bg-[#0a0f1a] rounded-[2rem] p-6 border border-[#1e293b] print:bg-transparent print-border">
+                        <div className="flex justify-between mb-4"><span className="text-[10px] font-black uppercase text-slate-500 print-text-gray">Delsumma</span><span className="text-xl font-black print-text-black">{totals.price.toLocaleString('sv-SE')} kr</span></div>
+                        {discount.type !== 'NONE' && <div className="flex justify-between mb-4"><span className="text-[10px] font-black uppercase text-[#e58e26]">{discount.description}</span><span className="text-xl font-black text-[#e58e26]">- {discountAmount.toLocaleString('sv-SE')} kr</span></div>}
+                        <div className="flex justify-between mb-4"><span className="text-[10px] font-black uppercase text-slate-500 print-text-gray">Netto (exkl. moms)</span><span className="text-xl font-black print-text-black">{priceAfterDiscount.toLocaleString('sv-SE', {maximumFractionDigits: 0})} kr</span></div>
+                        
+                        {Object.entries(vatSummary).map(([rate, data]) => data.amount > 0 && (
+                          <div className="flex justify-between mb-4" key={rate}><span className="text-[10px] font-black uppercase text-slate-500 print-text-gray">Moms ({rate}%)</span><span className="text-xl font-black text-slate-400 print-text-gray">{data.amount.toLocaleString('sv-SE', {maximumFractionDigits: 0})} kr</span></div>
+                        ))}
+                        
+                        {taxType !== 'NONE' && taxDeductionAmount > 0 && <div className="flex justify-between mb-4"><span className="text-[10px] font-black uppercase text-[#e58e26]">Avgår {taxType}-avdrag</span><span className="text-xl font-black text-[#e58e26]">- {taxDeductionAmount.toLocaleString('sv-SE', {maximumFractionDigits: 0})} kr</span></div>}
+                        <div className="flex justify-between pt-4 border-t border-[#1e293b] print-border"><span className="text-[10px] font-black uppercase text-[#e58e26]">Att betala</span><span className="text-3xl font-black italic text-[#e58e26]">{totalToPay.toLocaleString('sv-SE', {maximumFractionDigits: 0})} kr</span></div>
+                      </div>
+                    </div>
+
+                    {items.filter(i => i.isOptional).length > 0 && (
+                      <div className="mt-12 pt-8 border-t-2 border-dashed border-[#1e293b] print-border">
+                        <h3 className="text-lg font-black uppercase italic mb-6 print-text-black"><i className="fa-solid fa-list-check"></i> Tillval</h3>
+                        {items.filter(i => i.isOptional).map(item => (
+                          <div key={item.id} className="grid grid-cols-12 bg-[#0a0f1a] p-4 rounded-2xl print:bg-transparent print:border-b print:rounded-none">
+                            <div className="col-span-8"><span className="font-bold print-text-black">{item.description}</span><span className="block text-[10px] font-black uppercase text-slate-500 print-text-gray">Antal: {item.quantity}</span></div>
+                            <div className="col-span-4 text-right"><span className="font-bold print-text-black">+ {calculateItemPrice(item.cost, item.quantity, item.markup).toLocaleString('sv-SE')} kr</span></div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {company.terms && (
+                      <div className="mt-12 pt-8 border-t border-[#1e293b] print-border flex gap-2">
+                        <i className="fa-solid fa-scale-balanced mt-1 text-slate-500 print-text-gray"></i>
+                        <div>
+                          <h4 className="text-[10px] font-black uppercase text-slate-500 print-text-gray mb-2">Avtalsvillkor</h4>
+                          <p className="text-[10px] text-slate-500 print-text-gray whitespace-pre-wrap">{company.terms}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-8 bg-[#0a0f1a] rounded-[2rem] border border-[#1e293b] p-6 sm:p-8 print-hide">
+                    <div className="flex justify-between mb-6">
+                      <div><h3 className="text-lg font-black uppercase italic text-slate-100"><i className="fa-solid fa-wand-magic-sparkles text-[#e58e26]"></i> AI Säljpitch</h3></div>
+                      <button onClick={generateAiPitch} disabled={isPitchLoading} className="bg-[#161d2b] border border-[#1e293b] text-[#e58e26] px-4 py-3 rounded-2xl text-[10px] font-black uppercase disabled:opacity-50">
+                        {isPitchLoading ? 'Skapar...' : 'Skapa brev'}
+                      </button>
+                    </div>
+                    {salesPitch && (
+                      <div>
+                        <div className="bg-[#161d2b] border border-[#1e293b] rounded-2xl p-6 text-sm whitespace-pre-wrap text-slate-300">{salesPitch}</div>
+                        <button onClick={copyToClipboard} className="mt-4 px-4 py-2 rounded-xl bg-[#161d2b] border border-[#1e293b] text-slate-400 text-[10px] font-black uppercase">
+                          <i className="fa-solid fa-copy"></i> Kopiera
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Arkiv Modal */}
+          {showSavedModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0a0f1a]/90 backdrop-blur-sm">
+              <div className="bg-[#0f172a] border border-[#1e293b] rounded-[4rem] w-full max-w-2xl max-h-[80vh] flex flex-col shadow-2xl">
+                <div className="p-8 border-b border-[#1e293b] flex items-center justify-between">
+                  <h2 className="text-2xl font-black uppercase italic text-slate-100"><i className="fa-solid fa-folder-open text-[#e58e26]"></i> Arkiv</h2>
+                  <button onClick={() => setShowSavedModal(false)} className="p-3 bg-[#161d2b] rounded-2xl text-slate-500"><i className="fa-solid fa-xmark"></i></button>
+                </div>
+                <div className="p-8 overflow-y-auto space-y-4">
+                  {savedQuotes.map(quote => (
+                    <div key={quote.id} className="bg-[#161d2b] border border-[#1e293b] rounded-[2rem] p-6 flex justify-between">
+                      <div>
+                        <h4 className="font-bold">{quote.customer.name || 'Okänd'}</h4>
+                        <p className="text-[10px] font-black uppercase text-slate-500">{new Date(quote.date).toLocaleDateString()} • {quote.total.toLocaleString()} kr</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => handleLoadQuote(quote)} className="px-4 bg-[#e58e26]/10 text-[#e58e26] rounded-xl text-[10px] font-black uppercase">Ladda</button>
+                        <button onClick={() => handleDeleteQuote(quote.id)} className="p-2 bg-[#0a0f1a] text-slate-500 rounded-xl"><i className="fa-solid fa-trash"></i></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
