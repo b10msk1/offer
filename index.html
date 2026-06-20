@@ -11,12 +11,19 @@
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   
-  <!-- React & ReactDOM -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  
   <!-- Babel för att kompilera React i webbläsaren -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- FIX: Modern Import Map för att lösa Babel's JSX modul-imports -->
+  <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18",
+        "react-dom/client": "https://esm.sh/react-dom@18/client",
+        "react/jsx-runtime": "https://esm.sh/react@18/jsx-runtime"
+      }
+    }
+  </script>
 
   <style>
     /* Print CSS */
@@ -38,8 +45,10 @@
   
   <div id="root"></div>
 
-  <script type="text/babel">
-    const { useState, useEffect, useRef } = React;
+  <!-- FIX: Använder data-type="module" och ES-moduler vilket matchar Babels standardbeteende perfekt -->
+  <script type="text/babel" data-type="module">
+    import React, { useState, useEffect, useRef } from 'react';
+    import { createRoot } from 'react-dom/client';
 
     function App() {
       // --- STATE ---
@@ -253,15 +262,15 @@
       const handleDragEnd = () => setDraggedItem(null);
 
       // --- AI FUNKTIONER ---
-      // Din API-nyckel för Google Gemini
-      const GEMINI_API_KEY = "AQ.Ab8RN6I1MiE-rLGj4xAPkdTl6rBlAXcIX2agcezAMmtMpInq4g"; 
+      // API-nyckel sätts till en tom sträng i Canvas-miljön. Systemet hanterar detta automatiskt.
+      const GEMINI_API_KEY = ""; 
 
       const handleAiSearch = async (e) => {
         e.preventDefault();
         if(!aiQuery) return;
         setIsAiLoading(true); setAiError(''); setAiResults(null);
         try {
-          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${GEMINI_API_KEY}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -284,7 +293,7 @@
         setIsPitchLoading(true); setSalesPitch('');
         try {
           const itemNames = items.map(i => i.description).join(', ');
-          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${GEMINI_API_KEY}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -298,7 +307,21 @@
       };
 
       const copyToClipboard = () => {
-        navigator.clipboard.writeText(salesPitch);
+        document.execCommand('copy');
+        navigator.clipboard.writeText(salesPitch).catch(() => {
+            // Fallback om clipboard API misslyckas i iFrame
+            const textArea = document.createElement("textarea");
+            textArea.value = salesPitch;
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+            try {
+                document.execCommand('copy');
+            } catch (err) {
+                console.error('Kunde inte kopiera', err);
+            }
+            document.body.removeChild(textArea);
+        });
         setPitchCopied(true);
         setTimeout(() => setPitchCopied(false), 2000);
       };
@@ -312,7 +335,7 @@
           reader.readAsDataURL(file);
           reader.onload = async () => {
             const base64String = reader.result.split(',')[1];
-            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${GEMINI_API_KEY}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -486,6 +509,11 @@
                 <form onSubmit={handleAddItem} className="space-y-5">
                   <input type="text" value={newItem.description} onChange={(e) => setNewItem({...newItem, description: e.target.value})} placeholder="Beskrivning..." className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
                   
+                  <div className="grid grid-cols-2 gap-4">
+                    <input type="number" placeholder="Pris" value={newItem.cost} onChange={(e) => setNewItem({...newItem, cost: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
+                    <input type="number" min="1" placeholder="Antal" value={newItem.quantity} onChange={(e) => setNewItem({...newItem, quantity: e.target.value})} className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-4">
                     <input type="number" placeholder="Marginal %" value={newItem.markup} onChange={(e) => setNewItem({...newItem, markup: e.target.value})} data-tooltip="Önskad vinstmarginal i procent på denna rad" className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26]"/>
                     <select value={newItem.vatRate} onChange={(e) => setNewItem({...newItem, vatRate: parseInt(e.target.value)})} data-tooltip="Välj vilken momssats som gäller för just denna artikel" className="w-full bg-[#0a0f1a] border border-[#1e293b] rounded-2xl p-4 focus:outline-none focus:border-[#e58e26] appearance-none">
@@ -796,7 +824,7 @@
       );
     }
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
+    const root = createRoot(document.getElementById('root'));
     root.render(<App />);
   </script>
 </body>
